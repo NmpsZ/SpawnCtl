@@ -11,6 +11,7 @@ import { systemHealthRoutes } from './routes/system-health.js';
 
 import { setupShutdownJob } from './services/shutdown.job.js';
 import { startReadyCheckScheduler } from './services/ready-check.service.js';
+import { dockerService } from './services/docker.service.js';
 
 export async function createApp() {
   const app = Fastify({
@@ -63,6 +64,20 @@ export async function createApp() {
     startReadyCheckScheduler();
   } catch (err) {
     app.log.error({ err }, 'Failed to initialize ready check scheduler');
+  }
+
+  // Verify Docker daemon security configuration
+  try {
+    const { ok, warnings } = await dockerService.verifyDockerSecurity();
+    if (!ok) {
+      for (const w of warnings) {
+        app.log.warn(`🔒 Docker Security: ${w}`);
+      }
+    } else {
+      app.log.info('🔒 Docker security check passed');
+    }
+  } catch (err) {
+    app.log.error({ err }, 'Docker security check failed');
   }
 
   return app;

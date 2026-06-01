@@ -18,7 +18,7 @@ dotenv.config({
 
 const envSchema = z.object({
   API_PORT: z.coerce.number().int().positive().default(4000),
-  CORS_ORIGIN: z.string().url().default('http://localhost:3000'),
+  CORS_ORIGIN: z.string().default('http://localhost:3000').transform((val) => val.split(',').map((s) => s.trim())),
   DOCKER_HOST: z.string().optional(),
   DOCKER_SOCKET_PATH: z.string().optional(),
   MINECRAFT_EULA: z.literal('TRUE').default('TRUE'),
