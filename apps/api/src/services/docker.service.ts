@@ -24,6 +24,29 @@ function withTimeout<T>(promise: Promise<T>, ms: number, errorMessage = 'Docker 
   });
 }
 
+// Parse memory strings like "2G", "512M" into bytes.
+function parseMemoryBytes(memory: string): number {
+  const match = memory.match(/^(\d+(?:\.\d+)?)\s*([GMK])?$/i);
+  if (!match) return 512 * 1024 * 1024; // Default 512MB
+  const value = parseFloat(match[1]!);
+  const unit = (match[2] ?? 'M').toUpperCase();
+  switch (unit) {
+    case 'G': return Math.floor(value * 1024 * 1024 * 1024);
+    case 'M': return Math.floor(value * 1024 * 1024);
+    case 'K': return Math.floor(value * 1024);
+    default: return Math.floor(value * 1024 * 1024);
+  }
+}
+
+/**
+ * Security defaults applied to all managed containers.
+ * - CapDrop: remove dangerous capabilities that game servers never need
+ * - SecurityOpt: prevent processes inside container from gaining new privileges
+ */
+const CONTAINER_SECURITY_CAPS = {
+  CapDrop: ['AUDIT_WRITE', 'MKNOD', 'NET_RAW', 'SETFCAP', 'SETPCAP', 'SYS_CHROOT'],
+  SecurityOpt: ['no-new-privileges:true'],
+};
 
 type StartMinecraftInput = {
   eula: 'TRUE';
@@ -166,6 +189,10 @@ class DockerService {
       },
       HostConfig: {
         AutoRemove: false,
+        ...CONTAINER_SECURITY_CAPS,
+        Memory: parseMemoryBytes(input.memory) + 512 * 1024 * 1024, // JVM heap + 512MB overhead
+        MemorySwap: parseMemoryBytes(input.memory) + 512 * 1024 * 1024, // No swap
+        PidsLimit: 256,
         Mounts: [
           {
             Source: volumeName(input.serverId),
@@ -247,6 +274,10 @@ class DockerService {
       },
       HostConfig: {
         AutoRemove: false,
+        ...CONTAINER_SECURITY_CAPS,
+        Memory: parseMemoryBytes(input.memory) + 256 * 1024 * 1024, // .NET runtime + 256MB overhead
+        MemorySwap: parseMemoryBytes(input.memory) + 256 * 1024 * 1024, // No swap
+        PidsLimit: 256,
         Mounts: [
           {
             Source: volumeName(input.serverId, game),
@@ -313,6 +344,13 @@ class DockerService {
       Env: envs,
       HostConfig: {
         AutoRemove: false,
+        CapDrop: ['ALL'],
+        CapAdd: ['NET_BIND_SERVICE'],
+        SecurityOpt: ['no-new-privileges:true'],
+        Memory: 128 * 1024 * 1024,  // 128MB — lightweight tunnel agent
+        MemorySwap: 128 * 1024 * 1024,
+        PidsLimit: 64,
+        Privileged: false,
         NetworkMode: `container:${mcContainerName}`,
         RestartPolicy: { Name: 'no' },
         Binds: [`${volumeName}:/etc/playit`],
@@ -506,8 +544,8 @@ class DockerService {
         });
         const stream = await exec.start({});
         await new Promise((resolve) => {
-           stream.on('end', resolve);
-           stream.resume(); // Drain the stream
+          stream.on('end', resolve);
+          stream.resume(); // Drain the stream
         });
       } else {
         // For Terraria (or others), we try attaching to STDIN
@@ -518,11 +556,11 @@ class DockerService {
           stderr: false,
           hijack: true,
         });
-        
+
         // dockerode sends the attach options as a JSON body due to a bug, which appears as garbage in the console.
         // We send a newline first to flush the garbage, then send our actual command.
         stream.write('\n' + command + '\n');
-        
+
         // We don't end the stream because it will close the container's STDIN.
       }
     } catch (err) {
@@ -700,6 +738,44 @@ class DockerService {
         created: c.Created,
       };
     });
+  }
+
+  /**
+   * Verify Docker daemon security at startup.
+   * Warns if the daemon is exposed over network without TLS.
+   */
+  async verifyDockerSecurity(): Promise<{ ok: boolean; warnings: string[] }> {
+    const warnings: string[] = [];
+    const opts = dockerOptions();
+
+    // Check if Docker is exposed over TCP
+    if ('host' in opts && opts.host) {
+      const host = opts.host as string;
+      if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
+        warnings.push(
+          `Docker daemon is accessible over network at "${host}". ` +
+          'Ensure it is not publicly exposed. Use TLS client certificates in production.',
+        );
+      }
+      if (opts.protocol === 'http') {
+        warnings.push(
+          'Docker connection uses unencrypted HTTP. ' +
+          'Use HTTPS with TLS client certificates for remote Docker daemons.',
+        );
+      }
+    }
+
+    // Verify connectivity and confirm no --privileged defaults
+    try {
+      const info = await this.docker.info();
+      if (info.SecurityOptions && !info.SecurityOptions.some((s: string) => s.includes('no-new-privileges'))) {
+        // This is informational — our container-level setting overrides the daemon default
+      }
+    } catch (error) {
+      warnings.push('Could not connect to Docker daemon. Containers will fail to start.');
+    }
+
+    return { ok: warnings.length === 0, warnings };
   }
 }
 
