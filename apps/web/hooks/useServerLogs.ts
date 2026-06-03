@@ -41,7 +41,10 @@ export function useServerLogs(serverId: string) {
         setLines((prev) => [...prev, '[System] Disconnected from log stream.']);
       });
 
-      socket.on('server:logs', (line: string) => {
+      socket.on('server:logs', (rawLine: string) => {
+        // Strip ANSI escape codes
+        const line = rawLine.replace(/\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g, '');
+        
         setLines((prev) => {
           const next = [...prev, line];
           if (next.length > MAX_LINES) {

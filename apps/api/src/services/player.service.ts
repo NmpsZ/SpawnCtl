@@ -1,6 +1,6 @@
 import * as util from 'minecraft-server-util';
 import { logger } from '../lib/logger.js';
-import { dockerService } from './docker.service.js';
+import { dockerService, docker } from './docker.service.js';
 
 export async function getPlayersOnline(server: any): Promise<number> {
   if (!server.container_id) {
@@ -27,7 +27,7 @@ export async function getPlayersOnline(server: any): Promise<number> {
       // Wait 1 second for the server to process and print to stdout
       await new Promise(r => setTimeout(r, 1000));
       
-      const container = dockerService['docker'].getContainer(server.container_id);
+      const container = docker.getContainer(server.container_id);
       const logs = await container.logs({ tail: 20, stdout: true, stderr: true });
       const logText = logs.toString('utf8');
       
