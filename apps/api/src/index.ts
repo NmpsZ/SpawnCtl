@@ -25,3 +25,4 @@ try {
   logger.error({ error }, 'Failed to start SpawnCtl API');
   process.exit(1);
 }
+

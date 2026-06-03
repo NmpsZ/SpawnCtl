@@ -5,7 +5,12 @@ import { supabaseAdmin } from '../lib/supabase.js';
 
 export async function requireAuth(req: FastifyRequest) {
   const authorization = req.headers.authorization;
-  const token = authorization?.startsWith('Bearer ') ? authorization.slice('Bearer '.length) : null;
+  const token =
+    (authorization?.startsWith('Bearer ') ? authorization.slice('Bearer '.length) : null) ??
+    (req.routeOptions.url?.endsWith('/backup')
+      ? (req.query as Record<string, string>).token
+      : undefined) ??
+    null;
 
   if (!token) {
     throw new HttpError(401, 'missing_token', 'Missing bearer token.');

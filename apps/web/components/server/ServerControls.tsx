@@ -1,6 +1,6 @@
 'use client';
 
-import { Play, Square, Loader2 } from 'lucide-react';
+import { Play, Square, Loader2, Download } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -116,6 +116,64 @@ export function StopServerButton({
       </Button>
       {errorMessage ? (
         <p className="max-w-72 text-right text-sm text-rose-700">{errorMessage}</p>
+      ) : null}
+    </div>
+  );
+}
+
+const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+
+export function DownloadBackupButton({
+  serverId,
+  status,
+}: {
+  serverId: string;
+  status: string;
+}) {
+  const [isPending, setIsPending] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const isDisabled = status !== 'offline' || isPending;
+
+  async function handleDownload() {
+    setIsPending(true);
+    setErrorMessage(null);
+
+    try {
+      const { ticket } = await apiFetch<{ ticket: string }>(
+        `/api/v1/servers/${serverId}/backup-ticket`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+
+      window.open(
+        `${apiBaseUrl}/api/v1/servers/${serverId}/backup?ticket=${ticket}`,
+        '_blank',
+      );
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Failed to create backup.');
+    } finally {
+      setIsPending(false);
+    }
+  }
+
+  return (
+    <div className="grid justify-items-start gap-2">
+      <Button
+        disabled={isDisabled}
+        onClick={handleDownload}
+        size="default"
+        title={status !== 'offline' ? 'Stop the server before downloading a backup' : 'Download world backup'}
+        type="button"
+        variant="outline"
+      >
+        {isPending ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <Download className="h-4 w-4" />
+        )}
+        {isPending ? 'Preparing…' : 'Download Backup'}
+      </Button>
+      {errorMessage ? (
+        <p className="max-w-72 text-left text-sm text-rose-700">{errorMessage}</p>
       ) : null}
     </div>
   );

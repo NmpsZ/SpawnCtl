@@ -4,6 +4,8 @@ import { z } from 'zod';
 import {
   createServer,
   deleteServer,
+  downloadBackup,
+  generateBackupTicket,
   getServerStatus,
   startMinecraftServer,
   startTerrariaServer,
@@ -75,5 +77,17 @@ export const serversRoutes: FastifyPluginAsync = async (app) => {
   app.delete('/:id', {
     preHandler: [requireAuth, validateParams(serverIdParamsSchema)],
     handler: deleteServer,
+  });
+
+  // Backup: ticket generation requires auth
+  app.post('/:id/backup-ticket', {
+    preHandler: [requireAuth, validateParams(serverIdParamsSchema)],
+    handler: generateBackupTicket,
+  });
+
+  // Backup: download uses ticket-based auth (no requireAuth middleware)
+  app.get('/:id/backup', {
+    preHandler: [validateParams(serverIdParamsSchema)],
+    handler: downloadBackup,
   });
 };
