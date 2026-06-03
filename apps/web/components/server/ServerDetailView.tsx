@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { ArrowLeft, Copy, Clock } from 'lucide-react';
 import { Navbar } from '../layout/Navbar';
 import { ResourceBar } from './ResourceBar';
-import { StartServerButton, StopServerButton } from './ServerControls';
+import { StartServerButton, StopServerButton, DownloadBackupButton } from './ServerControls';
 import { ServerStatusBadge } from './ServerStatus';
 import { TerminalView } from './TerminalView';
 import type { ServerRow } from '../../types';
@@ -134,7 +134,10 @@ export function ServerDetailView({
             {isActive ? (
               <StopServerButton serverId={activeServer.id} />
             ) : (
-              <StartServerButton serverId={activeServer.id} />
+              <>
+                <DownloadBackupButton serverId={activeServer.id} status={activeServer.status} />
+                <StartServerButton serverId={activeServer.id} />
+              </>
             )}
           </div>
         </div>

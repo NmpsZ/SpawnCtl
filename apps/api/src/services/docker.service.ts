@@ -1,3 +1,5 @@
+import { PassThrough } from 'node:stream';
+
 import Dockerode from 'dockerode';
 import type { ContainerCreateOptions, DockerOptions } from 'dockerode';
 
@@ -776,6 +778,92 @@ class DockerService {
     }
 
     return { ok: warnings.length === 0, warnings };
+  }
+
+  /**
+   * Stream a .tar.gz backup of a game server's data volume.
+   *
+   * Spawns a temporary alpine container that mounts the volume read-only
+   * and runs `tar -czf - .` to produce a gzip archive on stdout.
+   * The alpine container is always removed in a cleanup callback.
+   */
+  async backupVolumeStream(
+    serverId: string,
+    game: 'minecraft' | 'terraria',
+  ): Promise<{ stream: NodeJS.ReadableStream; cleanup: () => Promise<void> }> {
+    const volName = volumeName(serverId, game);
+
+    // Verify volume exists
+    try {
+      await this.docker.getVolume(volName).inspect();
+    } catch {
+      throw new HttpError(404, 'volume_not_found', `Data volume "${volName}" not found.`);
+    }
+
+    await this.ensureImage('alpine:latest');
+
+    const alpine = await this.docker.createContainer({
+      Image: 'alpine:latest',
+      Cmd: ['tar', '-czf', '-', '-C', '/backup_target', '.'],
+      HostConfig: {
+        Binds: [`${volName}:/backup_target:ro`],
+        AutoRemove: false,
+        ...CONTAINER_SECURITY_CAPS,
+        Memory: 128 * 1024 * 1024,
+        MemorySwap: 128 * 1024 * 1024,
+        PidsLimit: 32,
+        Privileged: false,
+      },
+    });
+
+    let cleaned = false;
+    const cleanup = async () => {
+      if (cleaned) return;
+      cleaned = true;
+      try {
+        await alpine.remove({ force: true });
+      } catch {
+        // Container may already be removed
+      }
+    };
+
+    try {
+      const rawStream = await alpine.attach({
+        stream: true,
+        stdout: true,
+        stderr: false,
+      });
+
+      await alpine.start();
+
+      // Demux Docker multiplex header — extract pure stdout into a PassThrough
+      const stdout = new PassThrough();
+      this.docker.modem.demuxStream(rawStream, stdout, process.stderr);
+
+      // Explicitly end/destroy stdout when rawStream ends or errors to ensure client download finishes
+      rawStream.on('end', () => {
+        stdout.end();
+      });
+      rawStream.on('error', (err) => {
+        stdout.destroy(err);
+      });
+
+      // Cleanup and destroy rawStream when the PassThrough stream is closed/destroyed
+      // This prevents the container from continuing to run if the client disconnects
+      stdout.on('close', () => {
+        (rawStream as import('stream').Duplex).destroy();
+        cleanup();
+      });
+      stdout.on('error', () => {
+        (rawStream as import('stream').Duplex).destroy();
+        cleanup();
+      });
+
+      return { stream: stdout, cleanup };
+    } catch (err) {
+      await cleanup();
+      throw err;
+    }
   }
 }
 
